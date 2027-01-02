@@ -1,0 +1,54 @@
+name: "Eval scorecard (reusable)"
+
+# Shared by ci-go.yml, ci-python-fastapi.yml and ci-ts-react.yml.
+#
+# The suite is judged by the evals provider .agenticframework/providers.json
+# declares (contract/evals/v1), installed by the provider's own CI setup step at
+# a pinned release and asked through the launcher, which maps its scorecard to
+# this step: only a pass passes; a fail or no answer fails, and `no_verdict` /
+# `not_gradable` fail unless providers.json declares them a warning for this
+# suite. The bars are the request's, else the repository's declaration
+# (`extends.evals` in process-gates.json), else the provider's defaults.
+
+on:
+  workflow_call:
+
+jobs:
+  eval-scorecard:
+    name: "Eval scorecard"
+    runs-on: ${{ vars.AGENTSMITH_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: "AgentSmith e849b2ca573de65af74e9274dae79cce16eae286, the provider (needs the AGENTSMITH_READ_TOKEN secret: Contents read on bobbyaqlaar/AgentSmithPvt)"
+        uses: actions/checkout@v4
+        with:
+          repository: bobbyaqlaar/AgentSmithPvt
+          ref: "e849b2ca573de65af74e9274dae79cce16eae286"
+          token: ${{ secrets.AGENTSMITH_READ_TOKEN || github.token }}
+          path: .agentsmith-provider
+          persist-credentials: false
+      - name: "Keep the provider out of this repository's tree"
+        shell: bash
+        run: if d="$(git rev-parse --git-dir 2>/dev/null)"; then mkdir -p "$d/info" && echo "/.agentsmith-provider/" >> "$d/info/exclude"; fi
+      - uses: ./.agentsmith-provider/.github/actions/setup-agentsmith
+
+      - name: "Judge the golden suite (declared evals provider)"
+        env:
+          # Whichever key the judge role names, passed through by name.
+          ANTHROPIC_API_KEY:      ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY:         ${{ secrets.OPENAI_API_KEY }}
+          GROQ_API_KEY:           ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY:         ${{ secrets.GEMINI_API_KEY }}
+          AGENT_OWNER_ID:         ${{ secrets.AGENT_OWNER_ID || 'ci@agenticframework' }}
+        run: bash .githooks/process-gate evals run --suite golden
+
+      - name: Upload eval results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-eval-results-${{ github.run_id }}
+          path: .agent-rfc/fixtures/*eval_results.json
+          if-no-files-found: ignore
